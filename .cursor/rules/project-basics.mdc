@@ -1,0 +1,88 @@
+---
+description: app-basics3 基础版 uni-app 项目约定
+alwaysApply: true
+---
+
+# app-basics3 基础版项目规则
+
+## 运行环境
+
+- 使用 **HBuilderX 4.x** 开发与编译 uni-app 项目。
+- SCSS 预处理由 **HBuilderX 内置** 提供，**不要**在 `package.json` 中单独添加 `sass` / `sass-embedded` 依赖。
+- 依赖安装统一使用 **pnpm**：`pnpm install` / `pnpm run build:style`。**不要** npm 与 pnpm 混装导致 `node_modules` 损坏；勿使用 HBuilderX 菜单「npm 安装依赖」。
+- 根目录 `.npmrc` 配置 `node-linker=hoisted`，保证 Vite / HBuilderX 能正确解析嵌套依赖。
+
+## 样式体系
+
+### 编写优先级（必须遵守）
+
+1. **首选 UnoCSS**：布局、间距、字号、颜色、圆角等一律用 UnoCSS 原子类写在模板 `class` 上（如 `flex`、`mt-20`、`text-28`、`bg-df`）。
+2. **语义色走 Token**：颜色优先用 `uno.config.js` 中已桥接的 token 类（`text-df`、`bg-page`、`border-border` 等），或 `var(--*)` 任意值类。
+3. **万不得已才写样式**：仅当 UnoCSS 无法表达（复杂动画、第三方组件深度覆盖、伪元素等）时，才在组件内写 `<style>` / SCSS。
+4. **禁止新增原子工具类**：不要新建类似 basics2 `public.scss` 的循环工具类；需要新模式时扩展 `uno.config.js` 的 `rules` / `shortcuts` / `theme`。
+5. **全局基础样式例外**：页面 reset、表单/按钮重置、grid-square 等复杂结构保留在 `common/style/base.scss`，不在页面里重复写。
+6. **`public.scss` 已废弃**：存量 cu 组件中的 basics2 类名由 `uno.config.js` 的 legacy shortcuts 兼容；新代码一律写 UnoCSS 原子类，勿再使用 `public.scss` 命名习惯扩展。
+
+- **Design Tokens**：源文件在 `common/style/tokens/`，通过 `pnpm run build:style` 生成（与 basics2 相同）：
+  - `variables.css` — 全局 CSS 变量（`:root, page`）
+  - `variables.scss` — SCSS 变量（已在 `uni.scss` 全局注入）
+  - `variables.js` — JS 常量（组件逻辑中使用）
+- **style-dictionary** 放在 `dependencies`（非 devDependencies），与 basics2 一致。
+- **基础全局样式**：`common/style/base.scss`（仅非原子、跨页共用的 reset，见上文优先级第 5 条）。
+- **UnoCSS 与 Token 桥接**：语义色在 `uno.config.js` 的 `theme.colors` 中引用 `var(--*)`。
+
+## 修改主题色流程
+
+1. 编辑 `common/style/tokens/*.json`
+2. 执行 `pnpm run build:style`（内部 `npx style-dictionary build`，与 basics2 相同）
+3. 不要手改 `variables.css` / `variables.scss` / `variables.js`（均为生成物）
+
+## 依赖原则
+
+- `style-dictionary`、`pinia`、`pinia-plugin-persistedstate`、`destr`、`deep-pick-omit`、`axios`、`nanoid` → `dependencies`；UnoCSS 等构建工具 → `devDependencies`。
+- `pinia-plugin-persistedstate` 依赖 `destr`、`deep-pick-omit`，需显式声明（与 basics2 一致，否则 HBuilderX/vite 打包报 Could not resolve）。
+- 已由 HBuilderX 或 uni-app 运行时提供的工具，避免重复安装。
+
+## 状态管理（Pinia）
+
+- Store 目录：`stores/`，与 basics2 一致。
+- 在 `main.js` 注册 `createPinia()` + `pinia-plugin-persistedstate`。
+- 持久化存储后端：`stores/options/persistedstateConfig.js`（基于 `uni.getStorageSync` / `setStorageSync`）。
+- 新增 store 时，按需配置 `persist.pick` 指定持久化字段。
+
+## Hooks 与公共模块
+
+- 组合式 hooks 目录：`hooks/`（`useSystemUtil`、`useLoadList`、`useCountDown`、`useNavbarImmerse`、`useAuth` 等）。
+- 导航工具：`common/utils/util.js`（与 basics2 一致，`toPath` / `back` / `getDataType` 等）。
+- 接口请求：`common/api/http.js`（axios + uni.request 适配器）、`common/api/index.js` 导出 `http` / `urls`，在 `main.js` 注册。
+- cu 图标字体：`common/style/icon.css`（全局引入，非 UnoCSS 范畴）。
+
+## 组件规范（总览）
+
+细则见分规则：`component-layering.mdc`（分层）、`component-folder-structure.mdc`（目录）。
+
+| 你在做什么 | 先读 |
+|------------|------|
+| 新建 `pages/**/components` 或 `components/` 下业务组件 | `component-folder-structure.mdc` |
+| 区分 cu 基础组件 vs 业务组件、列表怎么拆 | `component-layering.mdc` |
+
+### 两类组件（必须区分）
+
+| 类型 | 目录 | 命名 | 引用 |
+|------|------|------|------|
+| **基础公共组件** | `components/cu-components/` | `cu-*` | easycom 自动引入 |
+| **业务公共组件** | `components/`（cu 之外） | 业务语义名，**不用** `cu-` | `<script setup>` **显式 import** |
+
+### 必须遵守
+
+1. **不要混放**：业务组件不进 `cu-components/`；`cu-*` 不含具体业务字段与文案。
+2. **目录**：业务/页面组件用 `组件名/组件名.vue` 文件夹结构（见 `component-folder-structure.mdc`）。
+3. **分页列表**：`hooks/useLoadList.js` + `cu-load-list` 包内容区；**只复用列表项组件**（如 `product-card`），不封装业务列表壳。
+4. **样式**：页面与业务组件一律用 UnoCSS；cu 组件模板中的 basics2 存量类名由 `uno.config.js` legacy shortcuts 兼容，新改 cu 组件时优先改为 UnoCSS 原子类。
+
+## 代码注释
+
+- **要写注释**：配置文件（如 `common/config.js`）、公共模块、非显而易见的业务逻辑、跨端条件编译、构建脚本。
+- **写法**：用简短中文说明「用途」；常量/配置项优先用行上或 JSDoc 块注释（参考 `common/config.js`）。
+- **不要写**：复述代码字面意思的注释（如 `// 定义变量 x`）；自解释的逻辑不必强行加注释。
+- **生成物**（`variables.css` / `variables.scss` / `variables.js`）不手改、不额外加注释，改 token 源文件后重新 `build:style`。

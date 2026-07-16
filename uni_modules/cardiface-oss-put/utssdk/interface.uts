@@ -1,0 +1,161 @@
+/**
+ * Cardiface OSS / iOS 原生文件能力
+ * - Android / iOS：putOssPart 异步 PUT
+ * - iOS：nativeComputeFileMd5 / nativeReadFileChunk / nativeCopyFile / nativeFileSize
+ */
+
+export type PutOssPartProgress = {
+  /** 本分片已写入字节数 */
+  transferred: number
+  /** 本分片总字节数 */
+  total: number
+}
+
+export type PutOssPartSuccess = {
+  errCode: number
+  errMsg: string
+  /** HTTP 响应码 */
+  statusCode: number
+  /** 实际传输字节数 */
+  transferred: number
+}
+
+export type PutOssPartFail = {
+  errCode: number
+  errMsg: string
+  /** true = abortOssPut 主动中断，JS 应按暂停处理勿当致命错误 */
+  aborted: boolean
+  statusCode?: number
+}
+
+export type PutOssPartOptions = {
+  /** 本地绝对路径（可带 file://） */
+  filePath: string
+  /** 分片起始偏移（字节） */
+  offset: number
+  /** 分片大小（字节） */
+  size: number
+  /** OSS 预签名 PUT URL */
+  url: string
+  /** 连接超时 ms，默认 30000（Android） */
+  connectTimeout?: number
+  /** 读响应超时 ms，默认 60000（Android） */
+  readTimeout?: number
+  /** 单次 write 字节数，默认 32768 */
+  writeChunkSize?: number
+  /** 进度回调间隔字节数，默认 262144；0=不回调 */
+  progressInterval?: number
+  onProgress?: (res: PutOssPartProgress) => void
+  success?: (res: PutOssPartSuccess) => void
+  fail?: (res: PutOssPartFail) => void
+  complete?: (res: any) => void
+}
+
+/** 通用失败回调结构（iOS 原生文件 API） */
+export type NativeFileFail = {
+  errCode: number
+  errMsg: string
+}
+
+export type NativeComputeFileMd5Success = {
+  errCode: number
+  errMsg: string
+  /** 32 位小写 hex MD5 */
+  md5: string
+  /** 参与计算的文件字节数 */
+  fileSize: number
+}
+
+export type NativeComputeFileMd5Options = {
+  /** 本地绝对路径（可带 file://） */
+  filePath: string
+  success?: (res: NativeComputeFileMd5Success) => void
+  fail?: (res: NativeFileFail) => void
+  complete?: (res: any) => void
+}
+
+export type NativeReadFileChunkSuccess = {
+  errCode: number
+  errMsg: string
+  /** 分片 Base64（无换行） */
+  base64: string
+  /** 实际读取字节数 */
+  byteLength: number
+}
+
+export type NativeReadFileChunkOptions = {
+  filePath: string
+  offset: number
+  size: number
+  success?: (res: NativeReadFileChunkSuccess) => void
+  fail?: (res: NativeFileFail) => void
+  complete?: (res: any) => void
+}
+
+export type NativeCopyFileSuccess = {
+  errCode: number
+  errMsg: string
+  /** 持久化后的绝对路径 */
+  path: string
+}
+
+export type NativeCopyFileOptions = {
+  /** 源文件绝对路径（可带 file://） */
+  srcPath: string
+  /**
+   * 目标文件名（仅文件名，写入 App Documents）
+   * 不传则自动生成 video_{timestamp}.mp4
+   */
+  destFileName?: string
+  success?: (res: NativeCopyFileSuccess) => void
+  fail?: (res: NativeFileFail) => void
+  complete?: (res: any) => void
+}
+
+export type NativeFileSizeSuccess = {
+  errCode: number
+  errMsg: string
+  size: number
+}
+
+export type NativeFileSizeOptions = {
+  filePath: string
+  success?: (res: NativeFileSizeSuccess) => void
+  fail?: (res: NativeFileFail) => void
+  complete?: (res: any) => void
+}
+
+/**
+ * 后台线程执行单分片 PUT（不阻塞 JS）；仅 Android 实现
+ */
+export declare function putOssPart(options: PutOssPartOptions): void
+
+/**
+ * 立即 disconnect 当前 PUT，供 pause 同步调用（不卡 JS）
+ */
+export declare function abortOssPut(): void
+
+/**
+ * 是否有进行中的原生 PUT
+ */
+export declare function isOssPutBusy(): boolean
+
+/**
+ * iOS：原生分块计算文件 MD5（后台线程）
+ */
+export declare function nativeComputeFileMd5(options: NativeComputeFileMd5Options): void
+
+/**
+ * iOS：按范围读文件分片，返回 Base64
+ */
+export declare function nativeReadFileChunk(options: NativeReadFileChunkOptions): void
+
+/**
+ * iOS：将源文件拷贝到 App Documents，返回绝对路径
+ */
+export declare function nativeCopyFile(options: NativeCopyFileOptions): void
+
+/**
+ * iOS：获取本地文件字节大小
+ */
+export declare function nativeFileSize(options: NativeFileSizeOptions): void

@@ -1,0 +1,24 @@
+{
+  "version": "1",
+  "env": {
+    "vapor": false,
+    "compilerVersion": "5.14"
+  },
+  "files": {
+    "utssdk/app-android/index.uts": {
+      "md5": "139eb4b8c0297b8d9e48e4cd9ba97dd0"
+    },
+    "utssdk/interface.uts": {
+      "md5": "2e095f3c930590cb3472d6716b0adedc"
+    },
+    "index.d.ts": {
+      "md5": "93661deb6db2d4b411decac400ca291a"
+    },
+    "package.json": {
+      "md5": "dfe21e2dbd22fc13400037f49256693c"
+    },
+    "utssdk/app-android/config.json": {
+      "md5": "88e7d44442a262c41c699846988f7e4f"
+    }
+  }
+}

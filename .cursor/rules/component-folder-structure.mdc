@@ -1,0 +1,66 @@
+---
+description: 页面/模块/业务组件目录：组件名/组件名.vue 文件夹结构
+alwaysApply: false
+---
+
+# 组件目录结构
+
+页面级、模块级、业务公共组件必须使用**同名文件夹**包裹，主文件与文件夹同名。
+
+## 目录规范
+
+```
+components/
+└── component-name/
+    ├── component-name.vue    # 主组件（必选）
+    ├── component-name.scss   # 样式拆分（可选，新业务组件优先 UnoCSS）
+    └── useXxx.js             # 仅本组件使用的组合逻辑（可选）
+
+hooks/                        # 跨页面复用的 hook 放此处，见 project-basics.mdc
+└── useLoadList.js
+```
+
+## 正确示例
+
+```
+pages/tabs/home/components/home-banner/home-banner.vue
+components/category-linkage/category-linkage.vue
+components/cu-components/cu-nav-bar/cu-nav-bar.vue
+```
+
+## 错误示例
+
+```
+pages/tabs/home/components/home-banner.vue    # ❌ 不要平铺在 components 根目录
+components/product-card.vue                   # ❌
+```
+
+## 引用路径
+
+业务组件引入时指向文件夹内的主 `.vue` 文件：
+
+```js
+import homeBanner from './components/home-banner/home-banner.vue'
+import productCard from '@/components/product-card/product-card.vue'
+```
+
+`cu-*` 优先直接使用 easycom，无需 import：
+
+```vue
+<cu-nav-bar title-text="首页" />
+```
+
+## 适用范围
+
+| 范围 | 规范 |
+|------|------|
+| `pages/**/components/` | **必须** `组件名/组件名.vue` |
+| `components/`（业务公共） | **必须** 同名文件夹，**不得**放入 `cu-components/` |
+| `components/cu-components/` | 保持 `cu-xxx/cu-xxx.vue`；勿随意改既有目录 |
+| `hooks/` | 跨页复用逻辑；单组件私有逻辑可放在组件目录下 `useXxx.js` |
+
+## 新建组件检查
+
+1. 在对应目录下创建 `组件名/组件名.vue`
+2. 业务组件同步添加显式 `import`
+3. 删除旧的平铺 `.vue`，避免重复引用

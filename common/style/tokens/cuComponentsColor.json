@@ -1,0 +1,16 @@
+{
+	"cu-nav-bar":{
+		"background": {
+			"$value": "#0891b2",
+			"comment": "导航背景色（医疗主题色）"
+		},
+		"color":{
+			"$value": "#ffffff",
+			"comment": "导航字体颜色"
+		},
+		"height":{
+			"$value": 88,
+			"comment": "导航高度"
+		}
+	}
+}

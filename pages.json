@@ -1,0 +1,83 @@
+{
+	"easycom": {
+		"autoscan": true,
+		"custom": {
+			"^cu-(.*)": "@/components/cu-components/cu-$1/cu-$1.vue",
+			"^u-(.*)": "uview-plus/components/u-$1/u-$1.vue",
+			"^up-(.*)": "uview-plus/components/u-$1/u-$1.vue"
+		}
+	},
+	"pages": [
+		{// 启动页
+			"path": "pages/splash/index"
+		},
+		{// 引导页
+			"path": "pages/onboarding/index"
+		},
+		{// 登录页
+			"path": "pages/login/index"
+		},
+		{// 首页
+			"path": "pages/home/index"
+		},
+		{// 分析中
+			"path": "pages/analyzing/index"
+		},
+		{// 结果页
+			"path": "pages/result/index"
+		},
+		{// 分析失败页
+			"path": "pages/analysisFailed/index"
+		},
+		{// 个人中心
+			"path": "pages/profile/index"
+		},
+		{// 个人信息
+			"path": "pages/personal-info/index"
+		},
+		{// 条款页
+			"path": "pages/terms/index"
+		},
+		{// 历史记录
+			"path": "pages/history/index"
+		},
+		{// 语言设置
+			"path": "pages/language/index"
+		},
+		{// 症状信息填写页
+			"path": "pages/symptom-info/index"
+		},
+		
+		// #ifdef APP-PLUS
+		{
+			"path": "pages/pop/index",
+			"style": {
+				"app-plus": {
+					"animationType": "fade-in",
+					"background": "transparent",
+					"backgroundColor": "rgba(0,0,0,0)",
+					"popGesture": "none"
+				},
+				"navigationStyle": "custom"
+			}
+		},
+		// #endif
+		{
+			"path": "pages/avatarCropper/avatarCropper",
+			"style": {
+				"navigationBarTitleText": "%%nav.avatarCropper%%",
+				"navigationBarBackgroundColor": "#000000",
+				"navigationStyle": "default",
+				"navigationBarTextStyle": "white"
+			}
+		}
+	],
+	"globalStyle": {
+		"navigationBarTextStyle": "white",
+		"navigationBarTitleText": "CARDIFACE",
+		"navigationBarBackgroundColor": "#0891b2",
+		"backgroundColor": "#f0fdff",
+		"navigationStyle": "custom"
+	},
+	"uniIdRouter": {}
+}

@@ -1,0 +1,37 @@
+{
+    "version" : "1",
+    "prompt" : "template",
+    "hrefLoader" : "default",
+    "title" : "Privacy Policy and User Agreement",
+    "message" : "By continuing, you agree to our <a href=\"static/terms.html\">Terms of Service</a> and <a href=\"static/privacy.html\">Privacy Policy</a>. We may collect necessary device information for app security, service stability, and crash troubleshooting. Camera and storage permissions are required only when you choose to record or upload videos. Uploaded video data is used only for AI-assisted health screening services and will not be used for other purposes without your consent. AI analysis results are provided for health screening assistance only and are not a substitute for professional medical diagnosis or treatment.",
+    "buttonAccept" : "Agree & Continue",
+    "buttonRefuse" : "Exit",
+    "backToExit" : false,
+    "second" : {
+        "title" : "Confirmation Required",
+        "message" : "You need to accept the <a href=\"static/terms.html\">Terms of Service</a> and <a href=\"static/privacy.html\">Privacy Policy</a> before using this app.",
+        "buttonAccept" : "Agree & Continue",
+        "buttonRefuse" : "Close App"
+    },
+    "disagreeMode" : {
+        "support" : false,
+        "loadNativePlugins" : false,
+        "visitorEntry" : false,
+        "showAlways" : false
+    },
+    "styles" : {
+        "background-color" : "#FFFFFF",
+        "border-radius" : "24rpx",
+        "width" : "80%",
+        "height" : "60%",
+        "title" : {
+            "color" : "#0891b2"
+        },
+        "buttonAccept" : {
+            "color" : "#0891b2"
+        },
+        "buttonRefuse" : {
+            "color" : "#666666"
+        }
+    }
+}

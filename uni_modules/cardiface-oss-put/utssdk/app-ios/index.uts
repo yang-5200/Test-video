@@ -1,0 +1,558 @@
+/**
+ * iOS 原生文件能力 + OSS 分片 PUT
+ * - MD5 / 分片读 / Documents 拷贝 / 文件大小
+ * - putOssPart：URLSession PUT（禁止再走 plus.net.XHR + ArrayBuffer，会发空 body）
+ *
+ * UTS/iOS 注意：
+ * - 不能写 Swift 式 `import` / `try Expr`
+ * - number 常被编成 NSNumber，传给 Int 形参须包一层 `Int(...)`
+ * - 不能 `'' + UTSError` / `'x' + Int`，须先转成 string
+ * - options 的 string 在 Swift 侧常为 String?，用前须 null 判断再 !
+ * - Data.count / HTTP statusCode 是 Int：本地用 Int，回传 JS 用 Number(...)
+ */
+import { Insecure } from 'CryptoKit'
+import { UTSiOS } from 'DCloudUTSFoundation'
+import {
+  PutOssPartOptions,
+  PutOssPartSuccess,
+  PutOssPartFail,
+  PutOssPartProgress,
+  NativeComputeFileMd5Options,
+  NativeComputeFileMd5Success,
+  NativeReadFileChunkOptions,
+  NativeReadFileChunkSuccess,
+  NativeCopyFileOptions,
+  NativeCopyFileSuccess,
+  NativeFileSizeOptions,
+  NativeFileSizeSuccess,
+  NativeFileFail,
+} from '../interface.uts'
+
+/** 1MB 分块；字面量经 Int() 避免编成 NSNumber 传给 readData */
+const MD5_CHUNK_BYTES = 1048576
+
+function normalizePath(raw: string): string {
+  if (raw.length == 0) {
+    return raw
+  }
+  if (raw.indexOf('file://') == 0) {
+    return raw.substring(7)
+  }
+  return raw
+}
+
+/**
+ * iOS catch 变量是 Any?/UTSError，不能读 .message，也不能 '' + e。
+ * 失败详情先固定文案，保证能过云编译；真机再靠 errCode 区分。
+ */
+function errText(_e: any | null): string {
+  return 'error'
+}
+
+/** Data → 小写 hex */
+function dataToHex(data: Data): string {
+  return data.map((byte: UInt8): string => {
+    return String(format = '%02x', byte)
+  }).joined()
+}
+
+function invokeFail(
+  failCb: ((res: NativeFileFail) => void) | null,
+  completeCb: ((res: any) => void) | null,
+  errCode: number,
+  errMsg: string,
+): void {
+  const res: NativeFileFail = {
+    errCode: errCode,
+    errMsg: errMsg,
+  }
+  DispatchQueue.main.async(execute = (): void => {
+    try {
+      if (failCb != null) {
+        failCb(res)
+      }
+    } catch (e) { }
+    try {
+      if (completeCb != null) {
+        completeCb(res)
+      }
+    } catch (e) { }
+  })
+}
+
+function openReadHandle(path: string): FileHandle | null {
+  return FileHandle(forReadingAtPath = path)
+}
+
+function closeHandle(handle: FileHandle | null): void {
+  if (handle == null) {
+    return
+  }
+  try {
+    handle!.closeFile()
+  } catch (e) { }
+}
+
+/** 当前进行中的 PUT（供 abortOssPut 取消） */
+let activePutTask: URLSessionTask | null = null
+let putAbortedFlag = false
+let putBusyFlag = false
+/** 每次 put / abort 递增；收尾时仅 myGen==putGen 才清 busy，避免 pause→resume 撞车 */
+let putGen: Int = Int(0)
+/** dataTask 回调写入（模块级，避免 escaping 闭包捕获局部 Int） */
+let putCbStatusCode: Int = Int(0)
+let putCbFailed = false
+let putCbAborted = false
+
+function isPutStale(myGen: Int): boolean {
+  return myGen != putGen
+}
+
+function finishPutSuccess(
+  options: PutOssPartOptions,
+  statusCode: number,
+  transferred: number,
+): void {
+  const res: PutOssPartSuccess = {
+    errCode: 0,
+    errMsg: 'putOssPart:ok',
+    statusCode: statusCode,
+    transferred: transferred,
+  }
+  DispatchQueue.main.async(execute = (): void => {
+    try {
+      options.success?.(res)
+    } catch (e) { }
+    try {
+      options.complete?.(res)
+    } catch (e) { }
+  })
+}
+
+function finishPutFail(
+  options: PutOssPartOptions,
+  errCode: number,
+  errMsg: string,
+  aborted: boolean,
+  statusCode: number,
+): void {
+  const res: PutOssPartFail = {
+    errCode: errCode,
+    errMsg: errMsg,
+    aborted: aborted,
+    statusCode: statusCode,
+  }
+  DispatchQueue.main.async(execute = (): void => {
+    try {
+      options.fail?.(res)
+    } catch (e) { }
+    try {
+      options.complete?.(res)
+    } catch (e) { }
+  })
+}
+
+function notifyPutProgress(
+  options: PutOssPartOptions,
+  transferred: number,
+  total: number,
+): void {
+  const cb = options.onProgress
+  if (cb == null) {
+    return
+  }
+  const payload: PutOssPartProgress = {
+    transferred: transferred,
+    total: total,
+  }
+  DispatchQueue.main.async(execute = (): void => {
+    try {
+      cb(payload)
+    } catch (e) { }
+  })
+}
+
+/**
+ * iOS 原生分片 PUT（URLSession）。
+ * 不能走 plus.net.XMLHttpRequest + ArrayBuffer：真机会发空 body，OSS 仍 200，complete 报 actual=0。
+ * Content-Type 置空字符串，与 Android / OSS 预签名一致。
+ *
+ * UTS/Swift 类型坑（云编译已踩）：
+ * - interface 的 string/number 在 Swift 侧常为 String? / NSNumber
+ * - Data.count / HTTPURLResponse.statusCode 是 Int，不能直接赋给 number
+ * - 禁止 'x' + Int / 模板串拼 Int
+ * - pause→resume：abort 必须立刻放行 busy，并用 putGen 防止旧 PUT 清掉新 PUT 的 busy
+ */
+function doIosPutOssPart(options: PutOssPartOptions, myGen: Int): void {
+  /* 本地用 Int，与 FileHandle / URLSession 对齐；回传 JS 时再 Number(...) */
+  var transferredInt: Int = Int(0)
+  try {
+    const rawPath = options.filePath != null ? options.filePath! : ''
+    const rawUrl = options.url != null ? options.url! : ''
+    const path = normalizePath(rawPath)
+    const urlStr: string = rawUrl
+    const offset = Int(Math.floor(options.offset))
+    const size = Int(Math.floor(options.size))
+
+    if (path.length == 0 || urlStr.length == 0 || size <= 0) {
+      finishPutFail(options, 1091, 'putOssPart:fail invalid args', false, 0)
+      return
+    }
+    if (putAbortedFlag || isPutStale(myGen)) {
+      finishPutFail(options, 1092, 'putOssPart:fail aborted', true, 0)
+      return
+    }
+    if (!FileManager.default.fileExists(atPath = path)) {
+      finishPutFail(options, 1093, 'putOssPart:fail file not found', false, 0)
+      return
+    }
+
+    const handle = openReadHandle(path)
+    if (handle == null) {
+      finishPutFail(options, 1094, 'putOssPart:fail open failed', false, 0)
+      return
+    }
+    handle!.seek(toFileOffset = UInt64(offset))
+    const body = handle!.readData(ofLength = size)
+    closeHandle(handle)
+
+    if (body.count == 0) {
+      finishPutFail(options, 1095, 'putOssPart:fail empty body', false, 0)
+      return
+    }
+    transferredInt = body.count
+    if (!isPutStale(myGen)) {
+      notifyPutProgress(options, 0, Number(transferredInt))
+    }
+
+    const url = URL(string = urlStr)
+    if (url == null) {
+      finishPutFail(options, 1096, 'putOssPart:fail bad url', false, 0)
+      return
+    }
+
+    var request = URLRequest(url = url!)
+    request.httpMethod = 'PUT'
+    /* 与 Android setRequestProperty("Content-Type","") 对齐，匹配 OSS 空签名 */
+    request.setValue('', forHTTPHeaderField = 'Content-Type')
+    request.httpBody = body
+    /* 固定超时，避免 connectTimeout(number/NSNumber) 参与 Double 运算踩坑 */
+    request.timeoutInterval = 40.0
+
+    if (putAbortedFlag || isPutStale(myGen)) {
+      finishPutFail(options, 1092, 'putOssPart:fail aborted', true, 0)
+      return
+    }
+
+    putCbStatusCode = Int(0)
+    putCbFailed = false
+    putCbAborted = false
+
+    const semaphore = DispatchSemaphore(value = Int(0))
+
+    const task = URLSession.shared.dataTask(with = request, completionHandler = (
+      _data: Data | null,
+      response: URLResponse | null,
+      error: NSError | null,
+    ): void => {
+      if (putAbortedFlag || isPutStale(myGen)) {
+        putCbAborted = true
+      } else if (error != null) {
+        putCbFailed = true
+      } else {
+        const httpResp = response as HTTPURLResponse | null
+        if (httpResp != null) {
+          putCbStatusCode = httpResp!.statusCode
+        } else {
+          putCbFailed = true
+        }
+      }
+      semaphore.signal()
+    })
+    activePutTask = task
+    task.resume()
+    semaphore.wait()
+    if (!isPutStale(myGen)) {
+      activePutTask = null
+    }
+
+    const statusCodeInt = putCbStatusCode
+    const statusNum = Number(statusCodeInt)
+    const transferredNum = Number(transferredInt)
+
+    if (putCbAborted || putAbortedFlag || isPutStale(myGen)) {
+      finishPutFail(options, 1092, 'putOssPart:fail aborted', true, statusNum)
+      return
+    }
+    if (putCbFailed) {
+      finishPutFail(options, 1097, 'putOssPart:fail network', false, statusNum)
+      return
+    }
+    if (statusCodeInt < 200 || statusCodeInt >= 300) {
+      finishPutFail(options, 1098, 'putOssPart:fail http', false, statusNum)
+      return
+    }
+    notifyPutProgress(options, transferredNum, transferredNum)
+    finishPutSuccess(options, statusNum, transferredNum)
+  } catch (e) {
+    if (putAbortedFlag || isPutStale(myGen)) {
+      finishPutFail(options, 1092, 'putOssPart:fail aborted', true, 0)
+    } else {
+      finishPutFail(options, 1099, 'putOssPart:fail ' + errText(e), false, 0)
+    }
+  } finally {
+    /* 仅本代 PUT 清 busy；abort 已放行并递增 putGen 时勿动新 PUT */
+    if (!isPutStale(myGen)) {
+      putBusyFlag = false
+      activePutTask = null
+    }
+  }
+}
+
+@UTSJS.keepAlive
+export function putOssPart(options: PutOssPartOptions): void {
+  if (putBusyFlag) {
+    if (putAbortedFlag) {
+      /* 已 abort 但旧任务未出 finally：强制放行，避免 resume 连续 busy */
+      putBusyFlag = false
+      activePutTask = null
+    } else {
+      finishPutFail(options, 1090, 'putOssPart:fail busy', false, 0)
+      return
+    }
+  }
+  putGen = Int(putGen + Int(1))
+  const myGen = putGen
+  putBusyFlag = true
+  putAbortedFlag = false
+  DispatchQueue.global().async(execute = (): void => {
+    doIosPutOssPart(options, myGen)
+  })
+}
+
+export function abortOssPut(): void {
+  putAbortedFlag = true
+  /* 作废进行中的 PUT，立刻放行下一笔（pause→resume 不再卡 busy） */
+  putGen = Int(putGen + Int(1))
+  const t = activePutTask
+  activePutTask = null
+  if (t != null) {
+    t!.cancel()
+  }
+  putBusyFlag = false
+}
+
+export function isOssPutBusy(): boolean {
+  return putBusyFlag
+}
+
+@UTSJS.keepAlive
+export function nativeComputeFileMd5(options: NativeComputeFileMd5Options): void {
+  const path = normalizePath(options.filePath)
+  const failCb = options.fail ?? null
+  const completeCb = options.complete ?? null
+  if (path.length == 0) {
+    invokeFail(failCb, completeCb, 1101, 'nativeComputeFileMd5:fail empty path')
+    return
+  }
+  if (!FileManager.default.fileExists(atPath = path)) {
+    invokeFail(failCb, completeCb, 1102, 'nativeComputeFileMd5:fail file not found: ' + path)
+    return
+  }
+
+  const handle = openReadHandle(path)
+  if (handle == null) {
+    invokeFail(failCb, completeCb, 1103, 'nativeComputeFileMd5:fail open failed: ' + path)
+    return
+  }
+
+  try {
+    var hasher = Insecure.MD5()
+    var total = 0
+
+    while (true) {
+      // Int(...)：避免 NSNumber 传给 ofLength: Int
+      const chunk = handle!.readData(ofLength = Int(MD5_CHUNK_BYTES))
+      if (chunk.count == 0) {
+        break
+      }
+      hasher.update(data = chunk)
+      total += chunk.count
+    }
+
+    closeHandle(handle)
+
+    const digest = hasher.finalize()
+    const hex = dataToHex(Data(digest))
+    const ok: NativeComputeFileMd5Success = {
+      errCode: 0,
+      errMsg: 'nativeComputeFileMd5:ok',
+      md5: hex,
+      fileSize: total,
+    }
+    DispatchQueue.main.async(execute = (): void => {
+      try {
+        options.success?.(ok)
+      } catch (e) { }
+      try {
+        options.complete?.(ok)
+      } catch (e) { }
+    })
+  } catch (e) {
+    closeHandle(handle)
+    invokeFail(failCb, completeCb, 1103, 'nativeComputeFileMd5:fail ' + errText(e))
+  }
+}
+
+@UTSJS.keepAlive
+export function nativeReadFileChunk(options: NativeReadFileChunkOptions): void {
+  const path = normalizePath(options.filePath)
+  const failCb = options.fail ?? null
+  const completeCb = options.complete ?? null
+  const offset = Math.floor(options.offset)
+  const size = Math.floor(options.size)
+  if (path.length == 0) {
+    invokeFail(failCb, completeCb, 1111, 'nativeReadFileChunk:fail empty path')
+    return
+  }
+  if (size <= 0) {
+    invokeFail(failCb, completeCb, 1112, 'nativeReadFileChunk:fail invalid size')
+    return
+  }
+  if (!FileManager.default.fileExists(atPath = path)) {
+    invokeFail(failCb, completeCb, 1113, 'nativeReadFileChunk:fail file not found: ' + path)
+    return
+  }
+
+  const handle = openReadHandle(path)
+  if (handle == null) {
+    invokeFail(failCb, completeCb, 1114, 'nativeReadFileChunk:fail open failed: ' + path)
+    return
+  }
+
+  try {
+    handle!.seek(toFileOffset = UInt64(offset))
+    const data = handle!.readData(ofLength = Int(size))
+    closeHandle(handle)
+
+    const b64 = data.base64EncodedString()
+    const ok: NativeReadFileChunkSuccess = {
+      errCode: 0,
+      errMsg: 'nativeReadFileChunk:ok',
+      base64: b64,
+      byteLength: data.count,
+    }
+    DispatchQueue.main.async(execute = (): void => {
+      try {
+        options.success?.(ok)
+      } catch (e) { }
+      try {
+        options.complete?.(ok)
+      } catch (e) { }
+    })
+  } catch (e) {
+    closeHandle(handle)
+    invokeFail(failCb, completeCb, 1114, 'nativeReadFileChunk:fail ' + errText(e))
+  }
+}
+
+@UTSJS.keepAlive
+export function nativeCopyFile(options: NativeCopyFileOptions): void {
+  const src = normalizePath(options.srcPath)
+  const failCb = options.fail ?? null
+  const completeCb = options.complete ?? null
+  if (src.length == 0) {
+    invokeFail(failCb, completeCb, 1121, 'nativeCopyFile:fail empty srcPath')
+    return
+  }
+  if (!FileManager.default.fileExists(atPath = src)) {
+    invokeFail(failCb, completeCb, 1122, 'nativeCopyFile:fail src not found: ' + src)
+    return
+  }
+
+  const urls = FileManager.default.urls(
+    for = FileManager.SearchPathDirectory.documentDirectory,
+    in = FileManager.SearchPathDomainMask.userDomainMask,
+  )
+  if (urls.length == 0) {
+    invokeFail(failCb, completeCb, 1123, 'nativeCopyFile:fail no documents directory')
+    return
+  }
+  const docs = urls[0]
+
+  let name = options.destFileName ?? ''
+  if (name.length == 0) {
+    // 避免 TimeInterval/Math.floor/Int 与 String 的 UTS 类型坑，用 UUID
+    name = UUID().uuidString + '.mp4'
+  }
+  if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+    invokeFail(failCb, completeCb, 1124, 'nativeCopyFile:fail destFileName must be file name only')
+    return
+  }
+
+  const destPath = docs.appendingPathComponent(name).path
+  try {
+    if (FileManager.default.fileExists(atPath = destPath)) {
+      UTSiOS.try(FileManager.default.removeItem(atPath = destPath), '?')
+    }
+    UTSiOS.try(FileManager.default.copyItem(atPath = src, toPath = destPath))
+    const ok: NativeCopyFileSuccess = {
+      errCode: 0,
+      errMsg: 'nativeCopyFile:ok',
+      path: destPath,
+    }
+    DispatchQueue.main.async(execute = (): void => {
+      try {
+        options.success?.(ok)
+      } catch (e) { }
+      try {
+        options.complete?.(ok)
+      } catch (e) { }
+    })
+  } catch (e) {
+    invokeFail(failCb, completeCb, 1125, 'nativeCopyFile:fail ' + errText(e))
+  }
+}
+
+@UTSJS.keepAlive
+export function nativeFileSize(options: NativeFileSizeOptions): void {
+  const path = normalizePath(options.filePath)
+  const failCb = options.fail ?? null
+  const completeCb = options.complete ?? null
+  if (path.length == 0) {
+    invokeFail(failCb, completeCb, 1131, 'nativeFileSize:fail empty path')
+    return
+  }
+  if (!FileManager.default.fileExists(atPath = path)) {
+    invokeFail(failCb, completeCb, 1132, 'nativeFileSize:fail file not found: ' + path)
+    return
+  }
+
+  const handle = openReadHandle(path)
+  if (handle == null) {
+    invokeFail(failCb, completeCb, 1133, 'nativeFileSize:fail open failed: ' + path)
+    return
+  }
+
+  try {
+    const size = handle!.seekToEndOfFile()
+    closeHandle(handle)
+
+    const ok: NativeFileSizeSuccess = {
+      errCode: 0,
+      errMsg: 'nativeFileSize:ok',
+      size: Number(size),
+    }
+    DispatchQueue.main.async(execute = (): void => {
+      try {
+        options.success?.(ok)
+      } catch (e) { }
+      try {
+        options.complete?.(ok)
+      } catch (e) { }
+    })
+  } catch (e) {
+    closeHandle(handle)
+    invokeFail(failCb, completeCb, 1133, 'nativeFileSize:fail ' + errText(e))
+  }
+}

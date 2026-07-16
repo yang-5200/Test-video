@@ -1,0 +1,6 @@
+{
+  "frameworks": [
+    "CryptoKit.framework"
+  ],
+  "deploymentTarget": "13.0"
+}

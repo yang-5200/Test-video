@@ -1,0 +1,62 @@
+{
+	"page-color": {
+		"$value": "#f0fdff",
+		"comment": "页面背景色"
+	},
+	"font-color": {
+		"$value": "#0f172a",
+		"comment": "字体颜色"
+	},
+	"border-color": {
+		"$value": "#e0f7fa",
+		"comment": "边框颜色"
+	},
+	"df-color": {
+		"$value": "#0891b2",
+		"comment": "主题色（医疗青）"
+	},
+	"primary-dark-color": {
+		"$value": "#0e7490",
+		"comment": "主题深色"
+	},
+	"primary-darker-color": {
+		"$value": "#164e63",
+		"comment": "主题最深色（标题文字）"
+	},
+	"bg-light-color": {
+		"$value": "#ecfeff",
+		"comment": "浅色卡片背景"
+	},
+	"border-light-color": {
+		"$value": "#bae6fd",
+		"comment": "中等边框色"
+	},
+	"text-muted-color": {
+		"$value": "#64748b",
+		"comment": "次要文字色"
+	},
+	"text-light-color": {
+		"$value": "#94a3b8",
+		"comment": "辅助文字色"
+	},
+	"success-color": {
+		"$value": "#059669",
+		"comment": "成功色"
+	},
+	"danger-color": {
+		"$value": "#dc2626",
+		"comment": "危险色"
+	},
+	"accent-color": {
+		"$value": "#22d3ee",
+		"comment": "强调色"
+	},
+	"font-size": {
+		"$value": "28rpx",
+		"comment": "默认字体大小"
+	},
+	"font-weight": {
+		"$value": "400",
+		"comment": "默认字重"
+	}
+}

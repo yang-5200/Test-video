@@ -1,0 +1,24 @@
+/**
+ * Do not edit directly, this file was auto-generated.
+ */
+
+:root, page {
+  --page-color: #f0fdff; /** 页面背景色 */
+  --font-color: #0f172a; /** 字体颜色 */
+  --border-color: #e0f7fa; /** 边框颜色 */
+  --df-color: #0891b2; /** 主题色（医疗青） */
+  --primary-dark-color: #0e7490; /** 主题深色 */
+  --primary-darker-color: #164e63; /** 主题最深色（标题文字） */
+  --bg-light-color: #ecfeff; /** 浅色卡片背景 */
+  --border-light-color: #bae6fd; /** 中等边框色 */
+  --text-muted-color: #64748b; /** 次要文字色 */
+  --text-light-color: #94a3b8; /** 辅助文字色 */
+  --success-color: #059669; /** 成功色 */
+  --danger-color: #dc2626; /** 危险色 */
+  --accent-color: #22d3ee; /** 强调色 */
+  --font-size: 28rpx; /** 默认字体大小 */
+  --font-weight: 400; /** 默认字重 */
+  --cu-nav-bar-background: #0891b2; /** 导航背景色（医疗主题色） */
+  --cu-nav-bar-color: #ffffff; /** 导航字体颜色 */
+  --cu-nav-bar-height: 88; /** 导航高度 */
+}

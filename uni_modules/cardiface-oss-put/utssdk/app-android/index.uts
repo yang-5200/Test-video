@@ -1,0 +1,413 @@
+/**
+ * Android 后台线程 OSS 分片 PUT
+ * close/getResponseCode 在 io 线程执行，JS 主线程可立刻响应 pause → abortOssPut
+ */
+import URL from 'java.net.URL'
+import HttpURLConnection from 'java.net.HttpURLConnection'
+import File from 'java.io.File'
+import FileInputStream from 'java.io.FileInputStream'
+import OutputStream from 'java.io.OutputStream'
+import FileChannel from 'java.nio.channels.FileChannel'
+import Channels from 'java.nio.channels.Channels'
+import WritableByteChannel from 'java.nio.channels.WritableByteChannel'
+import MappedByteBuffer from 'java.nio.MappedByteBuffer'
+import BufferedReader from 'java.io.BufferedReader'
+import InputStreamReader from 'java.io.InputStreamReader'
+import InputStream from 'java.io.InputStream'
+import StringBuilder from 'java.lang.StringBuilder'
+import { UTSAndroid } from 'io.dcloud.uts'
+import {
+  PutOssPartOptions,
+  PutOssPartSuccess,
+  PutOssPartFail,
+  PutOssPartProgress,
+  NativeComputeFileMd5Options,
+  NativeReadFileChunkOptions,
+  NativeCopyFileOptions,
+  NativeFileSizeOptions,
+  NativeFileFail,
+} from '../interface.uts'
+
+let activeConn: HttpURLConnection | null = null
+let abortedFlag: boolean = false
+let busyFlag: boolean = false
+
+function normalizePath(raw: string): string {
+  if (raw.indexOf('file://') == 0) {
+    return raw.substring(7)
+  }
+  return raw
+}
+
+function notifyProgress(options: PutOssPartOptions, transferred: number, total: number): void {
+  const cb = options.onProgress
+  if (cb == null) {
+    return
+  }
+  const payload: PutOssPartProgress = {
+    transferred: transferred,
+    total: total,
+  }
+  UTSAndroid.getDispatcher('main').async(function (_) {
+    try {
+      cb(payload)
+    } catch (e) { }
+  }, null)
+}
+
+function finishSuccess(options: PutOssPartOptions, statusCode: number, transferred: number): void {
+  const res: PutOssPartSuccess = {
+    errCode: 0,
+    errMsg: 'putOssPart:ok',
+    statusCode: statusCode,
+    transferred: transferred,
+  }
+  UTSAndroid.getDispatcher('main').async(function (_) {
+    try {
+      options.success?.(res)
+    } catch (e) { }
+    try {
+      options.complete?.(res)
+    } catch (e) { }
+  }, null)
+}
+
+function finishFail(
+  options: PutOssPartOptions,
+  errCode: number,
+  errMsg: string,
+  aborted: boolean,
+  statusCode: number = 0,
+): void {
+  const res: PutOssPartFail = {
+    errCode: errCode,
+    errMsg: errMsg,
+    aborted: aborted,
+    statusCode: statusCode,
+  }
+  UTSAndroid.getDispatcher('main').async(function (_) {
+    try {
+      options.fail?.(res)
+    } catch (e) { }
+    try {
+      options.complete?.(res)
+    } catch (e) { }
+  }, null)
+}
+
+function closeQuiet(conn: HttpURLConnection | null, os: OutputStream | null, wch: WritableByteChannel | null, fis: FileInputStream | null, fch: FileChannel | null): void {
+  if (wch != null) {
+    try { wch.close() } catch (e) { }
+  }
+  if (os != null) {
+    try { os.close() } catch (e) { }
+  }
+  if (fch != null) {
+    try { fch.close() } catch (e) { }
+  }
+  if (fis != null) {
+    try { fis.close() } catch (e) { }
+  }
+  if (conn != null) {
+    try { conn.disconnect() } catch (e) { }
+  }
+}
+
+function readErrorBody(conn: HttpURLConnection): string {
+  let body = ''
+  try {
+    const errStream: InputStream | null = conn.getErrorStream()
+    if (errStream == null) {
+      return body
+    }
+    const reader = new BufferedReader(new InputStreamReader(errStream, 'UTF-8'))
+    const sb = new StringBuilder()
+    let line: string | null = reader.readLine()
+    while (line != null) {
+      sb.append(line)
+      line = reader.readLine()
+    }
+    reader.close()
+    body = sb.toString()
+    if (body.length > 200) {
+      body = body.substring(0, 200)
+    }
+  } catch (e) { }
+  return body
+}
+
+function doPutOnIoThread(options: PutOssPartOptions): void {
+  let conn: HttpURLConnection | null = null
+  let os: OutputStream | null = null
+  let wch: WritableByteChannel | null = null
+  let fis: FileInputStream | null = null
+  let fch: FileChannel | null = null
+  let transferred: Int = 0
+
+  /* 全部转 Int，避免 Kotlin Number 无法匹配 setConnectTimeout(int) 等重载 */
+  const intOffset: Int = Math.floor(options.offset).toInt()
+  const intSize: Int = Math.floor(options.size).toInt()
+  const connectTimeout: Int = (options.connectTimeout != null ? options.connectTimeout! : 30000).toInt()
+  const readTimeout: Int = (options.readTimeout != null ? options.readTimeout! : 60000).toInt()
+  const writeChunkSize: Int = (options.writeChunkSize != null ? options.writeChunkSize! : 32768).toInt()
+  const progressInterval: Int = (options.progressInterval != null ? options.progressInterval! : 262144).toInt()
+  const path = normalizePath(options.filePath)
+
+  try {
+    if (abortedFlag) {
+      finishFail(options, 1002, 'putOssPart:aborted before start', true)
+      return
+    }
+
+    const srcFile = new File(path)
+    if (!srcFile.exists()) {
+      finishFail(options, 1001, 'putOssPart:fail file not found: ' + path, false)
+      return
+    }
+
+    const urlObj = new URL(options.url)
+    conn = urlObj.openConnection() as HttpURLConnection
+    activeConn = conn
+
+    conn.setRequestMethod('PUT')
+    conn.setDoOutput(true)
+    conn.setDoInput(true)
+    /* Content-Type 置空，匹配 OSS 预签名签名串（与 plus.android 路径一致） */
+    conn.setRequestProperty('Content-Type', '')
+    conn.setRequestProperty('Connection', 'close')
+    conn.setFixedLengthStreamingMode(intSize)
+    conn.setConnectTimeout(connectTimeout)
+    conn.setReadTimeout(readTimeout)
+    conn.setInstanceFollowRedirects(false)
+    conn.setUseCaches(false)
+
+    if (abortedFlag) {
+      closeQuiet(conn, null, null, null, null)
+      activeConn = null
+      finishFail(options, 1002, 'putOssPart:aborted', true)
+      return
+    }
+
+    os = conn.getOutputStream()
+    wch = Channels.newChannel(os!)
+
+    fis = new FileInputStream(srcFile)
+    fch = fis!.getChannel()
+    const mapped: MappedByteBuffer = fch!.map(
+      FileChannel.MapMode.READ_ONLY,
+      intOffset.toLong(),
+      intSize.toLong(),
+    )
+
+    let nextProgress: Int = progressInterval
+    console.log('[cardiface-oss-put] PUT start offset=' + intOffset + ' size=' + intSize)
+
+    while (mapped.hasRemaining()) {
+      if (abortedFlag) {
+        console.log('[cardiface-oss-put] aborted during write, transferred=' + transferred)
+        closeQuiet(conn, os, wch, fis, fch)
+        activeConn = null
+        wch = null
+        os = null
+        fis = null
+        fch = null
+        conn = null
+        finishFail(options, 1002, 'putOssPart:aborted during write', true)
+        return
+      }
+
+      const remaining: Int = mapped.remaining()
+      const writeSize: Int = remaining > writeChunkSize ? writeChunkSize : remaining
+      const oldLimit: Int = mapped.limit()
+      mapped.limit(mapped.position() + writeSize)
+      const written: Int = wch!.write(mapped)
+      mapped.limit(oldLimit)
+      if (written <= 0) {
+        break
+      }
+      transferred += written
+
+      if (progressInterval > 0 && transferred >= nextProgress) {
+        nextProgress += progressInterval
+        notifyProgress(options, transferred, intSize)
+      }
+    }
+
+    if (abortedFlag) {
+      closeQuiet(conn, os, wch, fis, fch)
+      activeConn = null
+      finishFail(options, 1002, 'putOssPart:aborted before response', true)
+      return
+    }
+
+    console.log('[cardiface-oss-put] write 100%, close+getResponseCode on io thread')
+
+    /* 收尾在 io 线程：不再占用 JS 主线程 */
+    try {
+      if (wch != null) { wch!.close() }
+    } catch (e) { }
+    wch = null
+    try {
+      if (os != null) { os!.close() }
+    } catch (e) { }
+    os = null
+    try {
+      if (fch != null) { fch!.close() }
+    } catch (e) { }
+    fch = null
+    try {
+      if (fis != null) { fis!.close() }
+    } catch (e) { }
+    fis = null
+
+    if (abortedFlag) {
+      closeQuiet(conn, null, null, null, null)
+      activeConn = null
+      finishFail(options, 1002, 'putOssPart:aborted during close', true)
+      return
+    }
+
+    let statusCode: Int = -1
+    try {
+      statusCode = conn!.getResponseCode()
+    } catch (e) {
+      if (abortedFlag) {
+        closeQuiet(conn, null, null, null, null)
+        activeConn = null
+        finishFail(options, 1002, 'putOssPart:aborted during getResponseCode', true)
+        return
+      }
+      const msg = '' + e
+      closeQuiet(conn, null, null, null, null)
+      activeConn = null
+      finishFail(options, 1004, 'putOssPart:fail getResponseCode: ' + msg, false)
+      return
+    }
+
+    if (abortedFlag) {
+      closeQuiet(conn, null, null, null, null)
+      activeConn = null
+      finishFail(options, 1002, 'putOssPart:aborted after response', true)
+      return
+    }
+
+    console.log('[cardiface-oss-put] responseCode=' + statusCode + ' transferred=' + transferred)
+
+    if (statusCode >= 200 && statusCode < 300) {
+      try { conn!.disconnect() } catch (e) { }
+      activeConn = null
+      conn = null
+      finishSuccess(options, statusCode, transferred)
+      return
+    }
+
+    const errBody = readErrorBody(conn!)
+    try { conn!.disconnect() } catch (e) { }
+    activeConn = null
+    conn = null
+    finishFail(
+      options,
+      1003,
+      'putOssPart:fail HTTP ' + statusCode + ' ' + errBody,
+      false,
+      statusCode,
+    )
+  } catch (e) {
+    if (abortedFlag) {
+      closeQuiet(conn, os, wch, fis, fch)
+      activeConn = null
+      finishFail(options, 1002, 'putOssPart:aborted', true)
+      return
+    }
+    const msg = '' + e
+    console.log('[cardiface-oss-put] exception: ' + msg)
+    closeQuiet(conn, os, wch, fis, fch)
+    activeConn = null
+    finishFail(options, 1005, 'putOssPart:fail ' + msg, false)
+  }
+}
+
+/**
+ * 多次回调 onProgress / 异步 success·fail 需 keepAlive，否则第二次起会报「回调函数已释放」
+ * @see https://doc.dcloud.net.cn/uni-app-x/plugin/uts-plugin.html#keepalive
+ */
+@UTSJS.keepAlive
+export function putOssPart(options: PutOssPartOptions): void {
+  if (busyFlag) {
+    finishFail(options, 1006, 'putOssPart:fail busy (previous put not finished)', false)
+    return
+  }
+  if (options.filePath == null || options.filePath.length == 0) {
+    finishFail(options, 1001, 'putOssPart:fail empty filePath', false)
+    return
+  }
+  if (options.url == null || options.url.length == 0) {
+    finishFail(options, 1001, 'putOssPart:fail empty url', false)
+    return
+  }
+  if (options.size <= 0) {
+    finishFail(options, 1001, 'putOssPart:fail invalid size', false)
+    return
+  }
+
+  abortedFlag = false
+  busyFlag = true
+
+  UTSAndroid.getDispatcher('io').async(function (_) {
+    try {
+      doPutOnIoThread(options)
+    } finally {
+      /* 只清 busy；activeConn 由 doPut / abort 自行管理，避免收尾前被提前置空导致 abort 失效 */
+      busyFlag = false
+    }
+  }, null)
+}
+
+export function abortOssPut(): void {
+  abortedFlag = true
+  const conn = activeConn
+  if (conn != null) {
+    try {
+      console.log('[cardiface-oss-put] abortOssPut disconnect')
+      conn.disconnect()
+    } catch (e) { }
+  }
+}
+
+export function isOssPutBusy(): boolean {
+  return busyFlag
+}
+
+/** iOS-only 文件 API：Android 桩，避免编译缺符号 */
+function failIosOnly(fail: ((res: NativeFileFail) => void) | null, complete: ((res: any) => void) | null, api: string): void {
+  const res: NativeFileFail = {
+    errCode: 1098,
+    errMsg: api + ':fail iOS only',
+  }
+  try {
+    if (fail != null) {
+      fail(res)
+    }
+  } catch (e) { }
+  try {
+    if (complete != null) {
+      complete(res)
+    }
+  } catch (e) { }
+}
+
+export function nativeComputeFileMd5(options: NativeComputeFileMd5Options): void {
+  failIosOnly(options.fail ?? null, options.complete ?? null, 'nativeComputeFileMd5')
+}
+
+export function nativeReadFileChunk(options: NativeReadFileChunkOptions): void {
+  failIosOnly(options.fail ?? null, options.complete ?? null, 'nativeReadFileChunk')
+}
+
+export function nativeCopyFile(options: NativeCopyFileOptions): void {
+  failIosOnly(options.fail ?? null, options.complete ?? null, 'nativeCopyFile')
+}
+
+export function nativeFileSize(options: NativeFileSizeOptions): void {
+  failIosOnly(options.fail ?? null, options.complete ?? null, 'nativeFileSize')
+}

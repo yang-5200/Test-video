@@ -1,0 +1,32 @@
+{
+  "name": "app-basics3",
+  "version": "1.0.0",
+  "description": "",
+  "main": "main.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build:style": "node style.dictionary.js",
+    "gen:components-dts": "node scripts/gen-components-dts.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@9.15.0",
+  "dependencies": {
+    "axios": "^1.7.9",
+    "deep-pick-omit": "^1.2.1",
+    "destr": "^2.0.5",
+    "js-md5": "^0.8.3",
+    "nanoid": "^5.0.9",
+    "pinia": "^2.3.0",
+    "pinia-plugin-persistedstate": "4.2.0",
+    "style-dictionary": "^4.3.0",
+    "uview-plus": "^3.8.55",
+    "vue-i18n": "^9.1.9"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "^3.4.31",
+    "unocss": "65.5.0",
+    "unocss-preset-weapp": "65.4.1"
+  }
+}

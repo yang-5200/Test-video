@@ -1,0 +1,210 @@
+body, uni-page-body, page {
+	background-color: $page-color;
+	font-size: $font-size;
+	color: $font-color;
+	font-weight: $font-weight;
+	font-family: Helvetica Neue, Helvetica, sans-serif;
+
+	/* #ifdef APP-PLUS || H5 || MP-WEIXIN */
+	font-family: PingFang SC-Medium, Helvetica Neue, Helvetica, sans-serif;
+	/* #endif */
+}
+
+view,
+scroll-view,
+swiper,
+button,
+input,
+textarea,
+label,
+navigator,
+image {
+	box-sizing: border-box;
+}
+
+input {
+	border: 0 !important;
+	font-size: 32rpx;
+	font-weight: 400;
+
+	&.disabled {
+		pointer-events: none;
+	}
+}
+
+button.btn {
+	height: 88rpx;
+	line-height: 88rpx;
+	border: 0;
+	font-weight: 400;
+	font-size: 32rpx;
+
+	&:after {
+		border: 0;
+	}
+}
+
+.status-box {
+	height: var(--status-bar-height);
+	width: 100%;
+}
+
+image {
+	display: inline-block;
+	position: relative;
+	z-index: 0;
+	vertical-align: top;
+}
+
+image.loading::before {
+	content: "";
+	background-color: #f5f5f5;
+	display: block;
+	position: absolute;
+	width: 100%;
+	height: 100%;
+	z-index: -2;
+}
+
+image.loading::after {
+	content: "\e7f1";
+	font-family: "cuIcon";
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 32rpx;
+	height: 32rpx;
+	line-height: 32rpx;
+	right: 0;
+	bottom: 0;
+	z-index: -1;
+	font-size: 32rpx;
+	margin: auto;
+	color: #ccc;
+	-webkit-animation: cuIcon-spin 2s infinite linear;
+	animation: cuIcon-spin 2s infinite linear;
+	display: block;
+}
+
+.bubbling-check {
+	position: relative;
+
+	&:after {
+		content: '';
+		display: block;
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		bottom: 0;
+	}
+}
+
+/* ==================
+   grid 布局（cu-media-upload / popup 等复杂结构，UnoCSS 不便表达）
+   ==================== */
+
+.grid {
+	display: flex;
+	flex-wrap: wrap;
+}
+
+.grid.grid-square {
+	overflow: hidden;
+}
+
+.grid.grid-square .cu-tag {
+	position: absolute;
+	right: 0;
+	top: 0;
+	border-bottom-left-radius: 6rpx;
+	padding: 6rpx 12rpx;
+	height: auto;
+	background-color: rgba(0, 0, 0, 0.5);
+}
+
+.grid.grid-square > view > text[class*='cuIcon-'] {
+	font-size: 52rpx;
+	position: absolute;
+	color: #8799a3;
+	margin: auto;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	right: 0;
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	flex-direction: column;
+}
+
+.grid.grid-square > view {
+	margin-right: 20rpx;
+	margin-bottom: 20rpx;
+	border-radius: 6rpx;
+	position: relative;
+	overflow: hidden;
+}
+
+.grid.grid-square > view.bg-img image {
+	width: 100%;
+	height: 100%;
+	position: absolute;
+}
+
+.grid.col-1.grid-square > view {
+	padding-bottom: 100%;
+	height: 0;
+	margin-right: 0;
+}
+
+.grid.col-2.grid-square > view {
+	padding-bottom: calc((100% - 20rpx) / 2);
+	height: 0;
+	width: calc((100% - 20rpx) / 2);
+}
+
+.grid.col-3.grid-square > view {
+	padding-bottom: calc((100% - 40rpx) / 3);
+	height: 0;
+	width: calc((100% - 40rpx) / 3);
+}
+
+.grid.col-4.grid-square > view {
+	padding-bottom: calc((100% - 60rpx) / 4);
+	height: 0;
+	width: calc((100% - 60rpx) / 4);
+}
+
+.grid.col-5.grid-square > view {
+	padding-bottom: calc((100% - 80rpx) / 5);
+	height: 0;
+	width: calc((100% - 80rpx) / 5);
+}
+
+.grid.col-2.grid-square > view:nth-child(2n),
+.grid.col-3.grid-square > view:nth-child(3n),
+.grid.col-4.grid-square > view:nth-child(4n),
+.grid.col-5.grid-square > view:nth-child(5n) {
+	margin-right: 0;
+}
+
+.grid.col-1 > view {
+	width: 100%;
+}
+
+.grid.col-2 > view {
+	width: 50%;
+}
+
+.grid.col-3 > view {
+	width: 33.33%;
+}
+
+.grid.col-4 > view {
+	width: 25%;
+}
+
+.grid.col-5 > view {
+	width: 20%;
+}

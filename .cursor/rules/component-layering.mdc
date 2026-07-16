@@ -1,0 +1,45 @@
+---
+description: 新建或拆分组件时：cu-components 与业务组件分层、列表只封装 item
+alwaysApply: false
+---
+
+# 组件分层
+
+## 两类组件
+
+| 类型 | 目录 | 命名 | 职责 |
+|------|------|------|------|
+| **基础公共组件** | `components/cu-components/` | `cu-*` | 与业务无关、可跨项目复用（导航、弹层、列表加载、图片、权限弹窗等） |
+| **业务公共组件** | `components/`（`cu-components` 之外） | 业务语义命名，**不用** `cu-` 前缀 | 当前项目独有 UI（如商品卡片、订单卡片等） |
+
+## 必须遵守
+
+1. **不要混放**：业务组件不得放入 `components/cu-components/`；`cu-*` 不得带上具体业务字段、业务文案与业务接口耦合。
+2. **只封装列表项，不封装业务列表容器**：分页列表用 `cu-load-list` + `hooks/useLoadList.js`；业务侧在页面/模块组件里自行布局（标题、网格、筛选等），不要用 `cu-xxx-list` 这类业务列表壳组件。
+3. **列表项即可复用**：例如 `components/product-card/product-card.vue`，由页面模块组件引用并自行组合 `cu-load-list`。
+4. **引用方式**：`cu-*` 走 `pages.json` easycom；业务组件在 `<script setup>` 中 **显式 import**。
+5. **样式**：页面与业务组件用 UnoCSS；cu 组件存量 basics2 类名由 `uno.config.js` 兼容，逐步迁移为 UnoCSS。
+
+## 正确示例
+
+```
+components/cu-components/cu-load-list/     # 基础：加载态、空态、加载更多
+components/product-card/product-card.vue   # 业务：商品卡片
+pages/tabs/home/components/home-recommend/ # 模块：标题 + cu-load-list + 网格 + product-card
+```
+
+```vue
+<cu-load-list :len="len" :load-status="pagination.loadStatus">
+  <view class="grid grid-cols-2 gap-20">
+    <product-card v-for="item in listData" :key="item.id" :item="item" />
+  </view>
+</cu-load-list>
+```
+
+## 错误示例
+
+```
+components/cu-components/cu-product-card/   # ❌ 业务卡片不应在 cu-components
+components/cu-components/cu-order-list/     # ❌ 不要封装业务列表容器
+components/order-list/order-list.vue        # ❌ 业务列表壳，应拆为 item + 页面布局
+```

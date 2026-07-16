@@ -1,0 +1,65 @@
+/**
+ * 非 App 平台桩：避免 web/小程序编译缺入口
+ */
+import {
+  PutOssPartOptions,
+  PutOssPartFail,
+  NativeComputeFileMd5Options,
+  NativeReadFileChunkOptions,
+  NativeCopyFileOptions,
+  NativeFileSizeOptions,
+  NativeFileFail,
+} from '../interface.uts'
+
+export function putOssPart(options: PutOssPartOptions): void {
+  const res: PutOssPartFail = {
+    errCode: 1099,
+    errMsg: 'putOssPart:fail only Android App',
+    aborted: false,
+  }
+  try {
+    options.fail?.(res)
+  } catch (e) { }
+  try {
+    options.complete?.(res)
+  } catch (e) { }
+}
+
+export function abortOssPut(): void { }
+
+export function isOssPutBusy(): boolean {
+  return false
+}
+
+function failStub(fail: ((res: NativeFileFail) => void) | null, complete: ((res: any) => void) | null, api: string): void {
+  const res: NativeFileFail = {
+    errCode: 1098,
+    errMsg: api + ':fail App iOS only',
+  }
+  try {
+    if (fail != null) {
+      fail(res)
+    }
+  } catch (e) { }
+  try {
+    if (complete != null) {
+      complete(res)
+    }
+  } catch (e) { }
+}
+
+export function nativeComputeFileMd5(options: NativeComputeFileMd5Options): void {
+  failStub(options.fail ?? null, options.complete ?? null, 'nativeComputeFileMd5')
+}
+
+export function nativeReadFileChunk(options: NativeReadFileChunkOptions): void {
+  failStub(options.fail ?? null, options.complete ?? null, 'nativeReadFileChunk')
+}
+
+export function nativeCopyFile(options: NativeCopyFileOptions): void {
+  failStub(options.fail ?? null, options.complete ?? null, 'nativeCopyFile')
+}
+
+export function nativeFileSize(options: NativeFileSizeOptions): void {
+  failStub(options.fail ?? null, options.complete ?? null, 'nativeFileSize')
+}
